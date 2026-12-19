@@ -12,6 +12,6 @@ Get the latest version from [Releases](https://github.com/harkworship/hark-relea
 
 The installer carries the King James Bible, the SDA and Popular hymnals, and verse search. Other Bibles and hymnals are a one-press Add inside Hark. Speech on your own computer downloads its model the first time you choose it.
 
-This repository only holds the installers. To report a problem, use Help > Report a problem in Hark or open an issue here.
+This repository only holds the installers. To report a problem, open an issue here.
 
 More at [hark.jtechinnovations.tech](https://hark.jtechinnovations.tech).
