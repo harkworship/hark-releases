@@ -39,27 +39,26 @@ jobs:
 
       - uses: seanmiddleditch/gha-setup-ninja@v6
 
-      # Copied from pyke's build runner. Newer cmake breaks the ONNX Runtime
-      # 1.24 build on macOS.
-      - name: Pin cmake to 3.31.6
-        shell: bash
+      # pyke pins cmake 3.31.6 because newer cmake breaks the ONNX Runtime 1.24
+      # build on macOS. Homebrew won't remove its cmake on this image, so use
+      # Kitware's own build ahead of it on PATH.
+      - name: Use cmake 3.31.6
         run: |
-          brew uninstall cmake
-          cmake_commit="b4e46db74e74a8c1650b38b1da222284ce1ec5ce"
-          tap_name="local/pinned"
-          brew tap-new --no-git "$tap_name" >/dev/null
-          formula_dir="$(brew --repo "$tap_name")/Formula"
-          mkdir -p "$formula_dir"
-          curl -fsSL "https://raw.githubusercontent.com/Homebrew/homebrew-core/$cmake_commit/Formula/c/cmake.rb" -o "$formula_dir/cmake.rb"
-          brew install "$tap_name/cmake"
-          cmake --version
+          set -euo pipefail
+          name=cmake-3.31.6-macos-universal
+          curl -fsSL "https://github.com/Kitware/CMake/releases/download/v3.31.6/${name}.tar.gz" -o "$RUNNER_TEMP/${name}.tar.gz"
+          echo "330b9514f5112e5ed4fb08b8b05803b776fd9b539a6ae12927d14dcc0ee2ba8d  $RUNNER_TEMP/${name}.tar.gz" | shasum -a 256 -c
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/${name}.tar.gz"
+          echo "$RUNNER_TEMP/${name}/CMake.app/Contents/bin" >> "$GITHUB_PATH"
 
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
       - name: Build
-        run: deno run -A src/build.ts -v "$ORT_VERSION" -s -A x86_64 -N
+        run: |
+          cmake --version
+          deno run -A src/build.ts -v "$ORT_VERSION" -s -A x86_64 -N
 
       # pyke packs the library as a raw LZMA2 stream. Unpack it, check it's an
       # x86_64 library for macOS 13.4, and repack it as a plain tar.xz.
