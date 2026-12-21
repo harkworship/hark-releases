@@ -1,0 +1,97 @@
+# Builds ONNX Runtime as one static library for Intel Macs.
+#
+# ort, the Rust crate Hark uses for verse search, downloads a prebuilt
+# ONNX Runtime from pyke for every platform except Intel Macs. This job runs
+# pyke's own build script, at the commit they built 1.24.2 with, so the Intel
+# library matches the Apple silicon one ort downloads. Hark's release then links
+# it through ORT_LIB_LOCATION.
+#
+# It runs here because public repos get macOS minutes for free. Nothing secret
+# is involved: the sources are public and so is the result.
+name: ONNX Runtime for Intel Mac
+
+on:
+  push:
+    branches: [onnxruntime-intel-mac]
+
+permissions:
+  contents: read
+
+env:
+  ORT_VERSION: "1.24.2"
+  # pykeio/ort-artifacts at "macos wgpu build", Feb 25 2026, the build that
+  # made the 1.24.2 libraries ort 2.0.0-rc.12 downloads.
+  PYKE_COMMIT: ff740a131e089447071ac58ee4e45f812ea7cd14
+  # The same floor as pyke's Apple silicon build and Hark's minimumSystemVersion.
+  MACOSX_DEPLOYMENT_TARGET: "13.4"
+
+jobs:
+  build:
+    name: Build x86_64-apple-darwin
+    runs-on: macos-15-intel
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: pykeio/ort-artifacts
+          ref: ${{ env.PYKE_COMMIT }}
+          persist-credentials: false
+
+      - uses: seanmiddleditch/gha-setup-ninja@v6
+
+      # Copied from pyke's build runner. Newer cmake breaks the ONNX Runtime
+      # 1.24 build on macOS.
+      - name: Pin cmake to 3.31.6
+        shell: bash
+        run: |
+          brew uninstall cmake
+          cmake_commit="b4e46db74e74a8c1650b38b1da222284ce1ec5ce"
+          tap_name="local/pinned"
+          brew tap-new --no-git "$tap_name" >/dev/null
+          formula_dir="$(brew --repo "$tap_name")/Formula"
+          mkdir -p "$formula_dir"
+          curl -fsSL "https://raw.githubusercontent.com/Homebrew/homebrew-core/$cmake_commit/Formula/c/cmake.rb" -o "$formula_dir/cmake.rb"
+          brew install "$tap_name/cmake"
+          cmake --version
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Build
+        run: deno run -A src/build.ts -v "$ORT_VERSION" -s -A x86_64 -N
+
+      # pyke packs the library as a raw LZMA2 stream. Unpack it, check it's an
+      # x86_64 library for macOS 13.4, and repack it as a plain tar.xz.
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import lzma, tarfile, io
+          raw = open("artifact.tar.lzma2", "rb").read()
+          data = lzma.decompress(raw, format=lzma.FORMAT_RAW,
+              filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 64 << 20}])
+          tarfile.open(fileobj=io.BytesIO(data)).extractall("unpacked", filter="data")
+          PY
+          lib="$(find unpacked -name libonnxruntime.a)"
+          test -n "$lib"
+          ls -l "$lib"
+          lipo -info "$lib"
+          lipo -info "$lib" | grep -q "architecture: x86_64"
+          # Every object should say macOS 13.4. Show the distinct floors.
+          otool -l "$lib" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; f=0}' | sort | uniq -c
+          name="onnxruntime-${ORT_VERSION}-x86_64-apple-darwin"
+          mkdir -p "out/$name"
+          cp "$lib" "out/$name/libonnxruntime.a"
+          tar -C out -cJf "$name.tar.xz" "$name"
+          shasum -a 256 "$name.tar.xz" | tee "$name.tar.xz.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onnxruntime-x86_64-apple-darwin
+          path: |
+            onnxruntime-*-x86_64-apple-darwin.tar.xz
+            onnxruntime-*-x86_64-apple-darwin.tar.xz.sha256
+          if-no-files-found: error
+          retention-days: 30
